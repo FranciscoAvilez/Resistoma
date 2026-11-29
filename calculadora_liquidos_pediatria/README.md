@@ -18,6 +18,11 @@ Aplicación de escritorio (Windows `.exe`) para calcular líquidos IV de manteni
 6. **Electrolitos** (Na, K, Ca, Mg): cada uno en mEq/kg/día, mEq/m²SC/día o mEq/L. El K viene en 20 mEq/L. Ca y Mg también aceptan mg/kg/día.
    - "Descontar lo que ya aporta la solución base": solo se agrega la diferencia hasta la meta.
    - El volumen de los concentrados se resta de la solución base para que el total sea exactamente el prescrito.
+7. **Albúmina 25 %** (opcional), en g/kg/día. Va dentro de la solución: su volumen se resta de la solución base y su Na (~145 mEq/L) se cuenta en el aporte de sodio.
+8. **Aporte de sodio en Y** (opcional), para corregir hiponatremia. Pide Na actual, Na meta, factor de agua corporal total (0.6 en niños) y horas de paso. Se puede preparar con concentrado de sodio 17.7 %, salina 3 % o NaCl 0.9 %.
+   - Déficit de Na (mEq) = (Na meta − Na actual) × peso × factor.
+   - Ejemplo: delta 6, 9 kg y factor 0.6 dan 32.4 mEq = 10.8 ml de concentrado al 17.7 %.
+   - Avisa si la corrección supera 8-10 mEq/L en 24 h y recuerda que el 17.7 % es muy hiperosmolar.
 
 El resultado se recalcula al instante y muestra:
 - volumen en 24 h, mL/h, volumen por rol, microgotas y macrogotas;
@@ -35,6 +40,20 @@ Soluciones calculadas a 1100 ml/m2sc/día al 80% para rol de 8 horas:
 Solución glucosada 5%.......................   23.9 ml (GKM 0.2)
 Cloruro de sodio 0.9%.......................  162.3 ml (5 mEq/kg/d)
 Cloruro de potasio 20 mEq/5 ml..............    0.9 ml (20 mEq/L)
+```
+
+Con albúmina y aporte en Y (No. de indicación 2):
+
+```
+2.- Soluciones calculadas a 1100 ml/m2sc/día al 80% para rol de 8 horas:
+   Volumen total: 127 ml     Velocidad de infusión: 15.9 ml/hr.
+
+Solución mixta (Glucosa 5% + NaCl 0.9%).....  114.8 ml (GKM 1.3)
+Albúmina 25%................................   12.0 ml (1 g/kg/d)
+Cloruro de potasio 20 mEq/5 ml..............    0.6 ml (20 mEq/L)
+
+2.1 Aporte en Y de Concentrado de sodio 17.7% (Delta 6): 10.8 ml de Concentrado de sodio 17.7% para pasar en 8 h a 1.35 ml/hr.
+   Déficit de Na = (135 - 129) x 9 kg x 0.6 = 32.4 mEq
 ```
 
 ## Concentrados considerados

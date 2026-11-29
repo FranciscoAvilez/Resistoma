@@ -1,6 +1,6 @@
 import unittest
 
-from calculos import Electrolito, Entrada, calcular, hoja_rol, holliday_segar, superficie_corporal
+from calculos import CorreccionNa, Electrolito, Entrada, correccion_na, texto_correccion, calcular, hoja_rol, holliday_segar, superficie_corporal
 
 
 class TestVolumen(unittest.TestCase):
@@ -102,7 +102,7 @@ class TestFuentesYRol(unittest.TestCase):
         ent = Entrada(peso_kg=12, talla_cm=85, metodo="SC", ml_m2=1100, rol_h=8,
                       electrolitos={"K": Electrolito(True, "mEq/m²SC/día", 45)})
         r = calcular(ent)
-        txt = hoja_rol(ent, r, "2.-")
+        txt = hoja_rol(ent, r, "2")
         self.assertIn("1100 ml/m2sc/día para rol de 8 horas", txt)
         self.assertIn(f"Volumen total: {r.vol_total / 3:.0f} ml", txt)
         self.assertIn("(45 mEq/m²SC/d)", txt)
@@ -112,6 +112,34 @@ class TestFuentesYRol(unittest.TestCase):
         ent = Entrada(peso_kg=3.2, rol_h=24)
         txt = hoja_rol(ent, calcular(ent))
         self.assertIn("para 24 horas", txt)
+
+
+class TestAlbuminaYCorreccion(unittest.TestCase):
+    def test_albumina_1g_kg(self):
+        ent = Entrada(peso_kg=10, albumina_g_kg=1, electrolitos={"K": Electrolito(True, "mEq/L", 20)})
+        r = calcular(ent)
+        vols = dict(r.componentes)
+        self.assertAlmostEqual(vols["Albúmina 25%"], 40)
+        self.assertAlmostEqual(sum(vols.values()), 1000, places=6)
+        self.assertAlmostEqual(r.aportes["Na"]["total"], vols["Solución mixta (Glucosa 5% + NaCl 0.9%)"] * 0.154 + 40 * 0.145, places=4)
+
+    def test_albumina_no_cabe(self):
+        with self.assertRaises(ValueError):
+            calcular(Entrada(peso_kg=10, porcentaje=30, albumina_g_kg=8))
+
+    def test_correccion_y(self):
+        # delta 6, 9 kg, ACT 0.6 => 32.4 mEq => 10.8 ml de NaCl 17.7 %
+        c = CorreccionNa(na_actual=129, na_meta=135, factor=0.6, horas=8)
+        d = correccion_na(9, c)
+        self.assertAlmostEqual(d["meq"], 32.4)
+        self.assertAlmostEqual(d["ml"], 10.8)
+        self.assertAlmostEqual(d["ml_h"], 1.35)
+        txt = texto_correccion(9, c, "2.1")
+        self.assertIn("(Delta 6): 10.8 ml de Concentrado de sodio 17.7%", txt)
+        self.assertTrue(any("8-10 mEq/L" in a for a in d["adv"]))  # 6 en 8 h = 18/24 h
+
+    def test_correccion_sin_deficit(self):
+        self.assertEqual(texto_correccion(9, CorreccionNa(140, 135)), "")
 
 
 if __name__ == "__main__":

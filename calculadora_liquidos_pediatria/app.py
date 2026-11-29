@@ -8,7 +8,8 @@ Generar .exe (Windows):  build_exe.bat
 import tkinter as tk
 from tkinter import ttk
 
-from calculos import FUENTES, ROLES, Electrolito, Entrada, calcular, componentes_agrupados, goteo, hoja_rol
+from calculos import (FUENTES, FUENTES_Y, ROLES, CorreccionNa, Electrolito, Entrada, calcular,
+                      componentes_agrupados, correccion_na, goteo, hoja_rol, texto_correccion)
 
 TITULO = "Calculadora de Soluciones Pediátricas"
 
@@ -60,6 +61,15 @@ class App(tk.Tk):
             "glucosa": tk.StringVar(value="5"),
             "descontar": tk.BooleanVar(value=True),
             "rol": tk.StringVar(value="8"),
+            "alb_on": tk.BooleanVar(value=False),
+            "alb": tk.StringVar(value="1"),
+            "y_on": tk.BooleanVar(value=False),
+            "na_act": tk.StringVar(value="129"),
+            "na_meta": tk.StringVar(value="135"),
+            "act": tk.StringVar(value="0.6"),
+            "y_h": tk.StringVar(value="8"),
+            "y_pres": tk.StringVar(value=FUENTES_Y[0]["nombre"]),
+            "num": tk.StringVar(value="2"),
         }
         self.elec_vars = {}
         self._construir()
@@ -74,8 +84,29 @@ class App(tk.Tk):
         cont.columnconfigure(1, weight=1)
         cont.rowconfigure(0, weight=1)
 
-        izq = ttk.Frame(cont)
-        izq.grid(row=0, column=0, sticky="ns", padx=(0, 8))
+        # Panel izquierdo con desplazamiento (pantallas pequeñas)
+        marco = ttk.Frame(cont)
+        marco.grid(row=0, column=0, sticky="ns", padx=(0, 8))
+        marco.rowconfigure(0, weight=1)
+        canvas = tk.Canvas(marco, highlightthickness=0, borderwidth=0)
+        barra = ttk.Scrollbar(marco, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=barra.set)
+        canvas.grid(row=0, column=0, sticky="ns")
+        barra.grid(row=0, column=1, sticky="ns")
+        izq = ttk.Frame(canvas)
+        canvas.create_window((0, 0), window=izq, anchor="nw")
+        canvas.configure(background=ttk.Style(self).lookup("TFrame", "background") or None)
+
+        def _ajustar(_e=None):
+            canvas.configure(scrollregion=canvas.bbox("all"), width=izq.winfo_reqwidth())
+        izq.bind("<Configure>", _ajustar)
+
+        def _rueda(ev):
+            if ev.widget.winfo_toplevel() is self and str(ev.widget).startswith(str(marco)):
+                canvas.yview_scroll(-1 if (ev.delta > 0 or ev.num == 4) else 1, "units")
+        self.bind_all("<MouseWheel>", _rueda)
+        self.bind_all("<Button-4>", _rueda)
+        self.bind_all("<Button-5>", _rueda)
 
         # 1. Paciente
         f = ttk.LabelFrame(izq, text="1. Paciente", padding=6)
@@ -162,6 +193,28 @@ class App(tk.Tk):
         ttk.Checkbutton(f, text="Descontar lo que ya aporta la solución base",
                         variable=self.v["descontar"]).grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
+        # 6. Albúmina y aporte en Y
+        f = ttk.LabelFrame(izq, text="6. Albúmina y aporte de sodio en Y", padding=6)
+        f.pack(fill="x", pady=3)
+        ttk.Checkbutton(f, text="Albúmina 25%", variable=self.v["alb_on"]).grid(row=0, column=0, sticky="w")
+        ttk.Entry(f, textvariable=self.v["alb"], width=6).grid(row=0, column=1, padx=3, sticky="w")
+        ttk.Label(f, text="g/kg/día (va dentro de la solución)").grid(row=0, column=2, columnspan=4, sticky="w")
+        ttk.Checkbutton(f, text="Aporte en Y", variable=self.v["y_on"]).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(f, text="Na actual").grid(row=1, column=1, sticky="e", pady=(6, 0))
+        ttk.Entry(f, textvariable=self.v["na_act"], width=6).grid(row=1, column=2, padx=3, sticky="w", pady=(6, 0))
+        ttk.Label(f, text="Na meta").grid(row=1, column=3, sticky="e", pady=(6, 0))
+        ttk.Entry(f, textvariable=self.v["na_meta"], width=6).grid(row=1, column=4, padx=3, sticky="w", pady=(6, 0))
+        ttk.Label(f, text="mEq/L").grid(row=1, column=5, sticky="w", pady=(6, 0))
+        ttk.Label(f, text="Factor ACT").grid(row=2, column=1, sticky="e")
+        ttk.Entry(f, textvariable=self.v["act"], width=6).grid(row=2, column=2, padx=3, sticky="w")
+        ttk.Label(f, text="Pasar en").grid(row=2, column=3, sticky="e")
+        ttk.Entry(f, textvariable=self.v["y_h"], width=6).grid(row=2, column=4, padx=3, sticky="w")
+        ttk.Label(f, text="h").grid(row=2, column=5, sticky="w")
+        ttk.Combobox(f, textvariable=self.v["y_pres"], values=[x["nombre"] for x in FUENTES_Y],
+                     state="readonly", width=28).grid(row=3, column=1, columnspan=5, sticky="w", padx=3, pady=(3, 0))
+        ttk.Label(f, text="Déficit = (meta − actual) × peso × factor (0.6 niños)",
+                  foreground="gray").grid(row=4, column=0, columnspan=6, sticky="w", pady=(3, 0))
+
         ttk.Label(izq, text=AVISO, foreground="#7a4b00", wraplength=520,
                   font=("Segoe UI", 8)).pack(fill="x", pady=(6, 0))
 
@@ -183,7 +236,11 @@ class App(tk.Tk):
         self.txt.tag_configure("gris", foreground="gray")
         self.txt.tag_configure("hoja", font=("Consolas", 10, "bold"), background="#eef4f8",
                                lmargin1=6, lmargin2=6, spacing1=1)
-        ttk.Button(der, text="Copiar hoja de indicación", command=self.copiar).grid(row=1, column=0, sticky="e", pady=(6, 0))
+        pie = ttk.Frame(der)
+        pie.grid(row=1, column=0, sticky="e", pady=(6, 0))
+        ttk.Label(pie, text="No. de indicación").pack(side="left")
+        ttk.Entry(pie, textvariable=self.v["num"], width=4).pack(side="left", padx=(4, 10))
+        ttk.Button(pie, text="Copiar hoja de indicación", command=self.copiar).pack(side="left")
 
     # --------------------------------------------------------------- lógica
     def _entrada(self) -> Entrada:
@@ -212,8 +269,18 @@ class App(tk.Tk):
             descontar_base=self.v["descontar"].get(),
             fuentes=fuentes,
             rol_h=int(self.v["rol"].get()),
+            albumina_g_kg=(_num(self.v["alb"].get()) or 0.0) if self.v["alb_on"].get() else 0.0,
             electrolitos=elec,
         )
+
+    def _correccion(self):
+        if not self.v["y_on"].get():
+            return None
+        act, meta = _num(self.v["na_act"].get()), _num(self.v["na_meta"].get())
+        if act is None or meta is None:
+            raise ValueError("Aporte en Y: capture el Na actual y el Na meta.")
+        return CorreccionNa(act, meta, _num(self.v["act"].get()) or 0.6,
+                            _num(self.v["y_h"].get()) or 8, self.v["y_pres"].get())
 
     def recalcular(self):
         if not hasattr(self, "txt"):
@@ -228,18 +295,25 @@ class App(tk.Tk):
         try:
             ent = self._entrada()
             r = calcular(ent)
+            corr = self._correccion()
+            dcorr = correccion_na(ent.peso_kg, corr) if corr else None
         except (ValueError, tk.TclError) as exc:
             self.txt.insert("end", str(exc) if str(exc) else "Revise los datos.", "err")
             self.txt.configure(state="disabled")
             self.indicacion = ""
             return
-        self._mostrar(ent, r)
+        self._mostrar(ent, r, corr, dcorr)
         self.txt.configure(state="disabled")
 
-    def _mostrar(self, ent: Entrada, r):
+    def _mostrar(self, ent: Entrada, r, corr=None, dcorr=None):
         w = self.txt.insert
         h = ent.rol_h
-        self.indicacion = hoja_rol(ent, r)
+        num = self.v["num"].get().strip()
+        self.indicacion = hoja_rol(ent, r, num)
+        if corr:
+            ty = texto_correccion(ent.peso_kg, corr, f"{num}.1" if num else "")
+            if ty:
+                self.indicacion += "\n\n" + ty
         w("end", "Hoja de indicación\n", "h")
         w("end", self.indicacion + "\n", "hoja")
         w("end", "Volumen\n", "h")
@@ -272,9 +346,16 @@ class App(tk.Tk):
                  f"Carga de glucosa: {r.gkm:.2f} mg/kg/min\n")
         w("end", f"Na: {r.na_meq_l:.0f} mEq/L   |   Osmolaridad aprox.: {r.osm:.0f} mOsm/L\n")
 
-        if r.advertencias:
+        if dcorr and dcorr["ml"] > 0:
+            w("end", "Aporte de sodio en Y\n", "h")
+            w("end", f"Delta {dcorr['delta']:g} mEq/L  →  {dcorr['meq']:.1f} mEq de Na  =  "
+                     f"{dcorr['ml']:.1f} mL de {dcorr['pres']['nombre']}\n")
+            w("end", f"Pasar en {corr.horas:g} h a {dcorr['ml_h']:.2f} mL/h "
+                     f"({dcorr['meq'] / ent.peso_kg:.1f} mEq/kg)\n")
+        avisos = r.advertencias + (dcorr["adv"] if dcorr else [])
+        if avisos:
             w("end", "Advertencias\n", "h")
-            for a in r.advertencias:
+            for a in avisos:
                 w("end", f"• {a}\n", "warn")
 
 

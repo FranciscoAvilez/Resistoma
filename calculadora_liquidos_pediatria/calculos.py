@@ -66,6 +66,17 @@ def fuente(ion: str, nombre: str | None = None) -> dict:
 
 ROLES = (24, 12, 8, 6)
 
+# Albúmina humana 25 %: 0.25 g/mL. Na ~145 mEq/L (130-160 según fabricante),
+# casi iso-osmótica. Se cuenta su Na dentro del aporte de la solución.
+ALBUMINA = {"nombre": "Albúmina 25%", "g_ml": 0.25, "Na_meq_ml": 0.145, "osm_ml": 0.30}
+
+# Presentaciones para el aporte de sodio "en Y" (corrección de hiponatremia)
+FUENTES_Y = [
+    {"nombre": "Concentrado de sodio 17.7%", "meq_ml": 3.0},
+    {"nombre": "Solución salina 3%", "meq_ml": 0.513},
+    {"nombre": "Cloruro de sodio 0.9%", "meq_ml": 0.154},
+]
+
 MODOS = ("mEq/kg/día", "mEq/m²SC/día", "mEq/L", "mg/kg/día")
 CORTO = {"mEq/kg/día": "mEq/kg/d", "mEq/m²SC/día": "mEq/m²SC/d", "mEq/L": "mEq/L", "mg/kg/día": "mg/kg/d"}
 
@@ -124,12 +135,24 @@ class Entrada:
     descontar_base: bool = True
     fuentes: dict[str, str] = field(default_factory=dict)  # ion -> nombre de presentación
     rol_h: int = 24
+    albumina_g_kg: float = 0.0               # 0 = sin albúmina
     electrolitos: dict[str, Electrolito] = field(default_factory=dict)
+
+
+@dataclass
+class CorreccionNa:
+    """Aporte de sodio en Y: déficit = (Na meta - Na actual) x peso x factor."""
+    na_actual: float
+    na_meta: float
+    factor: float = 0.6                      # agua corporal total (0.6 niños)
+    horas: float = 8.0
+    presentacion: str = "Concentrado de sodio 17.7%"
 
 
 @dataclass
 class Resultado:
     notas: dict[str, str] = field(default_factory=dict)  # nombre -> texto entre paréntesis
+    albumina_ml: float = 0.0
     sc: float = 0.0
     sc_formula: str = ""
     vol_calculado: float = 0.0
@@ -213,23 +236,27 @@ def calcular(ent: Entrada) -> Resultado:
     elec = {k: v for k, v in ent.electrolitos.items() if v.activo and v.valor > 0}
     conc = {ion: fuente(ion, ent.fuentes.get(ion)) for ion in FUENTES}
     metas = {ion: _meq_meta(e, ion, peso, r.sc, V, conc[ion]) for ion, e in elec.items()}
+    alb_ml = max(ent.albumina_g_kg, 0.0) * peso / ALBUMINA["g_ml"]
+    alb_na = alb_ml * ALBUMINA["Na_meq_ml"]
     vol_aditivos = 0.0
     agregar: dict[str, float] = {}
     for _ in range(50):
-        vol_base = max(V - vol_aditivos, 0.0)
+        vol_base = max(V - alb_ml - vol_aditivos, 0.0)
         agregar = {}
         for ion, meta in metas.items():
             aporte_base = sum(comp.get(ion, 0) * f * vol_base / 1000 for _, comp, f in fracs)
+            if ion == "Na":
+                aporte_base += alb_na
             falta = meta - aporte_base if ent.descontar_base else meta
             agregar[ion] = max(falta, 0.0)
         nuevo = sum(m / conc[i]["meq_ml"] for i, m in agregar.items())
         if abs(nuevo - vol_aditivos) < 1e-9:
             break
         vol_aditivos = nuevo
-    vol_base = max(V - vol_aditivos, 0.0)
-    if vol_aditivos >= V:
-        raise ValueError("Los electrolitos no caben en el volumen total; revise las dosis "
-                         "o use una presentación más concentrada")
+    vol_base = V - alb_ml - vol_aditivos
+    if vol_base <= 0:
+        raise ValueError("La albúmina y los electrolitos no caben en el volumen total; revise "
+                         "las dosis o use una presentación más concentrada")
 
     # 5. Componentes y composición final
     glucosa_g = 0.0
@@ -246,6 +273,12 @@ def calcular(ent: Entrada) -> Resultado:
         osm_total += comp["osm"] * ml / 1000
         for ion in ("Na", "K", "Ca"):
             base_aporte[ion] += comp.get(ion, 0) * ml / 1000
+    if alb_ml > 0:
+        r.componentes.append((ALBUMINA["nombre"], alb_ml))
+        r.notas[ALBUMINA["nombre"]] = f"{ent.albumina_g_kg:g} g/kg/d"
+        osm_total += alb_ml * ALBUMINA["osm_ml"]
+        base_aporte["Na"] += alb_na
+    r.albumina_ml = alb_ml
     for ion in totales:
         totales[ion] = base_aporte[ion]
     for ion, meq in agregar.items():
@@ -301,11 +334,13 @@ def calcular(ent: Entrada) -> Resultado:
         adv.append(f"Glucosa final {r.glucosa_pct_final:.1f}%: > 12.5% requiere vía central.")
     if 0 < r.gkm < 2:
         adv.append(f"Carga de glucosa baja ({r.gkm:.1f} mg/kg/min): vigile glucemia "
-                   "(la salina desplaza a la glucosada).")
+                   "(la salina, la albúmina o los aditivos desplazan a la glucosada).")
     elif r.glucosa_g == 0:
         adv.append("La solución no aporta glucosa.")
     if r.gkm > 8:
         adv.append(f"Carga de glucosa {r.gkm:.1f} mg/kg/min elevada para mantenimiento.")
+    if ent.albumina_g_kg > 1:
+        adv.append(f"Albúmina {ent.albumina_g_kg:g} g/kg/día: por arriba de la dosis habitual (0.5-1 g/kg).")
     if "K" in r.aportes:
         k = r.aportes["K"]
         if k["por_l"] > 40:
@@ -354,7 +389,7 @@ def hoja_rol(ent: Entrada, r: Resultado, numero: str = "") -> str:
         base += f" al {ent.porcentaje:.0f}%"
     periodo = "24 horas" if h == 24 else f"rol de {h} horas"
     factor = h / 24.0
-    pref = f"{numero} " if numero else ""
+    pref = f"{numero}.- " if numero else ""
     lineas = [
         f"{pref}Soluciones calculadas a {base} para {periodo}:",
         f"   Volumen total: {r.vol_total * factor:.0f} ml     Velocidad de infusión: {r.ml_h:.1f} ml/hr.",
@@ -368,6 +403,44 @@ def hoja_rol(ent: Entrada, r: Resultado, numero: str = "") -> str:
             linea += f" ({nota})"
         lineas.append(linea)
     return "\n".join(lineas)
+
+
+def correccion_na(peso_kg: float, c: CorreccionNa) -> dict:
+    """Calcula el aporte de Na en Y. Devuelve delta, mEq, ml, ml/h y advertencias."""
+    pres = next((x for x in FUENTES_Y if x["nombre"] == c.presentacion), None)
+    if pres is None:
+        raise ValueError(f"Presentación desconocida: {c.presentacion}")
+    if c.horas <= 0:
+        raise ValueError("Las horas de paso deben ser mayores que 0")
+    delta = c.na_meta - c.na_actual
+    out = {"delta": delta, "meq": 0.0, "ml": 0.0, "ml_h": 0.0, "pres": pres, "adv": []}
+    if delta <= 0:
+        out["adv"].append("Aporte en Y: el Na actual ya es igual o mayor que la meta; no se calcula.")
+        return out
+    meq = delta * peso_kg * c.factor
+    ml = meq / pres["meq_ml"]
+    out.update(meq=meq, ml=ml, ml_h=ml / c.horas)
+    por_24h = delta * 24 / c.horas if c.horas < 24 else delta
+    if delta > 10 or por_24h > 10:
+        out["adv"].append(
+            f"Aporte en Y: corrección de {delta:g} mEq/L en {c.horas:g} h. En hiponatremia crónica no "
+            "suba más de 8-10 mEq/L en 24 h (riesgo de desmielinización osmótica); mida Na cada 4-6 h.")
+    if pres["meq_ml"] >= 3:
+        out["adv"].append("Aporte en Y: el concentrado de sodio 17.7% es muy hiperosmolar; "
+                          "páselo en Y con la solución en curso, de preferencia por vía central.")
+    return out
+
+
+def texto_correccion(peso_kg: float, c: CorreccionNa, numero: str = "") -> str:
+    d = correccion_na(peso_kg, c)
+    if d["ml"] <= 0:
+        return ""
+    nombre = d["pres"]["nombre"]
+    pref = f"{numero} " if numero else ""
+    return (f"{pref}Aporte en Y de {nombre} (Delta {d['delta']:g}): {d['ml']:.1f} ml de {nombre} "
+            f"para pasar en {c.horas:g} h a {d['ml_h']:.2f} ml/hr.\n"
+            f"   Déficit de Na = ({c.na_meta:g} - {c.na_actual:g}) x {peso_kg:g} kg x {c.factor:g} "
+            f"= {d['meq']:.1f} mEq")
 
 
 def goteo(ml_h: float) -> dict[str, float]:
